@@ -52,7 +52,14 @@ public sealed class SlangShaderProgram
                 arguments.Add(GetStageArgument(entryPoint.Stage));
             }
 
-            return SlangCompiler.Compile(arguments.ToArray());
+            try
+            {
+                return SlangCompiler.Compile(arguments.ToArray());
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                throw new SlangCompilationException(exception.Message, exception);
+            }
         }
         finally
         {
@@ -67,4 +74,12 @@ public sealed class SlangShaderProgram
         ShaderStage.Compute => "compute",
         _ => throw new ArgumentOutOfRangeException(nameof(stage), stage, null)
     };
+}
+
+public sealed class SlangCompilationException : Exception
+{
+    public SlangCompilationException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
 }

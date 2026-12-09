@@ -11,6 +11,17 @@ struct UniformBuffer {
 };
 ConstantBuffer<UniformBuffer> ubo;
 
+struct PushConstants {
+    float2 mousePos;
+    float time;
+    float deltaTime;
+    float2 resolution;
+    float2 viewportOrigin;
+};
+
+[[vk::push_constant]]
+PushConstants pc;
+
 
 struct VSOutput
 {
@@ -32,5 +43,6 @@ Sampler2D texture;
 
 [shader("fragment")]
 float4 fragMain(VSOutput vertIn) : SV_TARGET {
+    float4 fragCoord = vertIn.pos;
     return texture.Sample(vertIn.fragTexCoord);
 }
