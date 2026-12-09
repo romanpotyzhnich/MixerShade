@@ -195,10 +195,6 @@ public class Program
         Engine engine = new Engine("MixerShade", EngineFlags.EnableIMGUI | EngineFlags.EnableValidationLayers | EngineFlags.EnableDebugUtils);
         Window window = new Window(engine, 1920, 1080);
 
-        string modelPath = Path.Combine(AppContext.BaseDirectory, "viking_room.obj");
-        MixerObject mixerObject = new MixerObject(window, modelPath);
-        mixerObject.SetTransform(new Vector3(0.0f), new Vector3(0.0f), new Vector3(1.0f));
-
         string fontsDirectory = Path.Combine(AppContext.BaseDirectory, "Fonts");
         int imguiResult = engine.InitVulkanIMGUI(
             window,
@@ -213,12 +209,8 @@ public class Program
 
         string mainShaderDirectory = Path.Combine(AppContext.BaseDirectory, "main_shaders");
         string defaultShaderSource = File.ReadAllText(Path.Combine(mainShaderDirectory, "shader.slang"));
-        EditorUI.Initialize(
-            File.ReadAllText(Path.Combine(mainShaderDirectory, "vertex.slang")),
-            File.ReadAllText(Path.Combine(mainShaderDirectory, "fragment.slang")),
-            mixerObject,
-            Path.GetFileName(modelPath),
-            modelPath);
+        string vertexShaderSource = File.ReadAllText(Path.Combine(mainShaderDirectory, "vertex.slang"));
+        string fragmentShaderSource = File.ReadAllText(Path.Combine(mainShaderDirectory, "fragment.slang"));
 
         byte[]? spirv = null;
         try
@@ -248,6 +240,17 @@ public class Program
             else
                 defaultPipelineReady = true;
         }
+
+        string modelPath = Path.Combine(AppContext.BaseDirectory, "viking_room.obj");
+        MixerObject mixerObject = new MixerObject(window, modelPath);
+        mixerObject.SetTransform(new Vector3(0.0f), new Vector3(0.0f), new Vector3(1.0f));
+
+        EditorUI.Initialize(
+            vertexShaderSource,
+            fragmentShaderSource,
+            mixerObject,
+            Path.GetFileName(modelPath),
+            modelPath);
 
         if (defaultPipelineReady)
             EditorUI.InitializeCustomPipeline(engine, window);
