@@ -1,5 +1,5 @@
 public interface IExportable
 {
-    string Export(ExportTarget target);
-    string GetFileExtension();
+    string Export(ExportTarget target, string outputPath);
+    string GetFileExtension(ExportTarget target);
 }

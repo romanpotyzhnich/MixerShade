@@ -1,30 +1,38 @@
-public class VertexShader : ShaderAsset, IExportable
+using System.Text.Json;
+
+public class VertexShader : ShaderAsset
 {
     public int AttributeCount { get; set; }
 
-    public VertexShader(int id, string name, int attributeCount,
-                        ShaderLanguage language = ShaderLanguage.Slang)
+    static VertexShader() => RegisterKind(
+        "Vertex",
+        (id, name, language, properties) =>
+        {
+            if (!properties.TryGetValue(nameof(AttributeCount), out JsonElement attributeElement) ||
+                !attributeElement.TryGetInt32(out int attributeCount))
+            {
+                throw new InvalidDataException("VertexShader metadata is missing a valid AttributeCount.");
+            }
+
+            return new VertexShader(id, name, attributeCount, language);
+        });
+
+    public VertexShader(
+        int id,
+        string name,
+        int attributeCount = 3,
+        ShaderLanguage language = ShaderLanguage.Slang)
         : base(id, name, language)
     {
         AttributeCount = attributeCount;
     }
 
-    public override byte[] Compile()
-    {
-        if (string.IsNullOrWhiteSpace(SourceCode))
-            throw new InvalidOperationException("Shader source is empty.");
+    public override string Kind => "Vertex";
+    public override ShaderEntryPoint EntryPoint => new("vertMain", ShaderStage.Vertex);
 
-        return new SlangShaderProgram(
-            SourceCode,
-            new ShaderEntryPoint("vertMain", ShaderStage.Vertex)).Compile();
-    }
-
-    public string Export(ExportTarget target) =>
-        $"// {target} vertex shader '{Name}' (з {Language}, {AttributeCount} attributes)";
-
-    public string GetFileExtension() => Language switch
-    {
-        ShaderLanguage.Slang => ".slang",
-        _ => throw new ArgumentOutOfRangeException(nameof(Language), Language, null)
-    };
+    public override IReadOnlyDictionary<string, object?> GetMetadataProperties() =>
+        new Dictionary<string, object?>
+        {
+            [nameof(AttributeCount)] = AttributeCount
+        };
 }

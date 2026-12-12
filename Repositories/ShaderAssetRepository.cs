@@ -3,6 +3,7 @@ using System.Text.Json;
 
 public sealed class ShaderAssetRepository : IRepository<ShaderAsset>
 {
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly string directoryPath;
 
     public ShaderAssetRepository(string? directoryPath = null)
@@ -29,10 +30,12 @@ public sealed class ShaderAssetRepository : IRepository<ShaderAsset>
     public void Add(ShaderAsset entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
-        EnsureSupported(entity);
 
-        if (File.Exists(GetMetadataPath(entity.Id)) || File.Exists(GetSourcePath(entity.Id)))
+        if (File.Exists(GetMetadataPath(entity.Id)) ||
+            (string.IsNullOrWhiteSpace(entity.SourcePath) && File.Exists(GetDefaultSourcePath(entity))))
+        {
             throw new InvalidOperationException($"A shader asset with ID {entity.Id} already exists.");
+        }
 
         WriteAsset(entity);
     }
@@ -40,11 +43,16 @@ public sealed class ShaderAssetRepository : IRepository<ShaderAsset>
     public void Update(ShaderAsset entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
-        EnsureSupported(entity);
 
         if (!File.Exists(GetMetadataPath(entity.Id)))
             throw new KeyNotFoundException($"No shader asset with ID {entity.Id} exists.");
 
+        WriteAsset(entity);
+    }
+
+    public void Save(ShaderAsset entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
         WriteAsset(entity);
     }
 
@@ -54,58 +62,93 @@ public sealed class ShaderAssetRepository : IRepository<ShaderAsset>
         if (!File.Exists(metadataPath))
             throw new KeyNotFoundException($"No shader asset with ID {id} exists.");
 
+        AssetMetadata metadata = ReadMetadata(metadataPath);
         File.Delete(metadataPath);
-        File.Delete(GetSourcePath(id));
+
+        string sourcePath = ResolveReadSourcePath(metadata);
+        if (IsInsideRepositoryDirectory(sourcePath) && File.Exists(sourcePath))
+            File.Delete(sourcePath);
     }
 
     private void WriteAsset(ShaderAsset asset)
     {
-        AssetMetadata metadata = asset switch
-        {
-            VertexShader vertexShader => new AssetMetadata(
-                vertexShader.Id, vertexShader.Name, "Vertex", vertexShader.Language, vertexShader.AttributeCount),
-            FragmentShader fragmentShader => new AssetMetadata(
-                fragmentShader.Id, fragmentShader.Name, "Fragment", fragmentShader.Language),
-            _ => throw new NotSupportedException($"Shader asset type '{asset.GetType().Name}' is not supported.")
-        };
+        string sourcePath = ResolveWriteSourcePath(asset);
+        string? sourceDirectory = Path.GetDirectoryName(sourcePath);
+        if (!string.IsNullOrEmpty(sourceDirectory))
+            Directory.CreateDirectory(sourceDirectory);
 
-        File.WriteAllText(GetSourcePath(asset.Id), asset.SourceCode);
+        AssetMetadata metadata = AssetMetadata.FromAsset(asset, sourcePath);
+
+        File.WriteAllText(sourcePath, asset.SourceCode);
         File.WriteAllText(
             GetMetadataPath(asset.Id),
-            JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true }));
+            JsonSerializer.Serialize(metadata, JsonOptions));
     }
 
     private ShaderAsset ReadAsset(string metadataPath)
+    {
+        AssetMetadata metadata = ReadMetadata(metadataPath);
+        string sourcePath = ResolveReadSourcePath(metadata);
+        ShaderAsset asset = ShaderAsset.CreateFromMetadata(
+            metadata.Kind,
+            metadata.Id,
+            metadata.Name,
+            metadata.Language,
+            metadata.Properties);
+        asset.SourcePath = sourcePath;
+        asset.SourceCode = File.ReadAllText(sourcePath);
+        return asset;
+    }
+
+    private static AssetMetadata ReadMetadata(string metadataPath)
     {
         AssetMetadata metadata = JsonSerializer.Deserialize<AssetMetadata>(File.ReadAllText(metadataPath))
             ?? throw new InvalidDataException($"Shader asset metadata '{metadataPath}' is empty.");
         if (string.IsNullOrWhiteSpace(metadata.Name))
             throw new InvalidDataException($"Shader asset metadata '{metadataPath}' has no name.");
 
-        string source = File.ReadAllText(GetSourcePath(metadata.Id));
-        ShaderAsset asset = metadata.Kind switch
-        {
-            "Vertex" when metadata.AttributeCount.HasValue =>
-                new VertexShader(metadata.Id, metadata.Name, metadata.AttributeCount.Value, metadata.Language),
-            "Fragment" => new FragmentShader(metadata.Id, metadata.Name, metadata.Language),
-            _ => throw new InvalidDataException(
-                $"Shader asset metadata '{metadataPath}' has an unsupported shader type.")
-        };
-        asset.SourceCode = source;
-        return asset;
+        return metadata;
     }
 
-    private void EnsureSupported(ShaderAsset asset)
+    private string ResolveWriteSourcePath(ShaderAsset asset) =>
+        string.IsNullOrWhiteSpace(asset.SourcePath)
+            ? GetDefaultSourcePath(asset)
+            : Path.GetFullPath(asset.SourcePath);
+
+    private string ResolveReadSourcePath(AssetMetadata metadata) =>
+        string.IsNullOrWhiteSpace(metadata.SourcePath)
+            ? Path.Combine(directoryPath, metadata.Id.ToString(CultureInfo.InvariantCulture) + ".slang")
+            : Path.GetFullPath(metadata.SourcePath);
+
+    private bool IsInsideRepositoryDirectory(string path)
     {
-        if (asset is not VertexShader and not FragmentShader)
-            throw new NotSupportedException($"Shader asset type '{asset.GetType().Name}' is not supported.");
+        string repoRoot = directoryPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
+                          Path.DirectorySeparatorChar;
+        return Path.GetFullPath(path).StartsWith(repoRoot, StringComparison.OrdinalIgnoreCase);
     }
 
     private string GetMetadataPath(int id) =>
         Path.Combine(directoryPath, id.ToString(CultureInfo.InvariantCulture) + ".json");
 
-    private string GetSourcePath(int id) =>
-        Path.Combine(directoryPath, id.ToString(CultureInfo.InvariantCulture) + ".slang");
+    private string GetDefaultSourcePath(ShaderAsset asset) =>
+        Path.Combine(directoryPath, asset.Id.ToString(CultureInfo.InvariantCulture) + asset.GetSourceExtension());
 
-    private sealed record AssetMetadata(int Id, string Name, string Kind, ShaderLanguage Language, int? AttributeCount = null);
+    private sealed record AssetMetadata(
+        int Id,
+        string Name,
+        string Kind,
+        ShaderLanguage Language,
+        string? SourcePath = null,
+        Dictionary<string, JsonElement>? Properties = null)
+    {
+        public static AssetMetadata FromAsset(ShaderAsset asset, string sourcePath) => new(
+            asset.Id,
+            asset.Name,
+            asset.Kind,
+            asset.Language,
+            sourcePath,
+            asset.GetMetadataProperties().ToDictionary(
+                pair => pair.Key,
+                pair => JsonSerializer.SerializeToElement(pair.Value)));
+    }
 }

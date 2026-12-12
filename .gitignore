@@ -1,4 +1,6 @@
 obj/*
 bin/*
+MixerShade.Tests/obj/
+MixerShade.Tests/bin/
 .fake
 .vscode/*0

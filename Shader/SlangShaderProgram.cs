@@ -42,7 +42,7 @@ public sealed class SlangShaderProgram
         try
         {
             File.WriteAllText(sourcePath, SourceCode);
-            List<string> arguments = [sourcePath, "-target", "spirv"];
+            List<string> arguments = [sourcePath, "-target", "spirv", "-fvk-use-entrypoint-name"];
 
             foreach (ShaderEntryPoint entryPoint in entryPoints)
             {

@@ -1,28 +1,43 @@
+using System.Text.RegularExpressions;
 
-public class FragmentShader : ShaderAsset, IExportable
+public partial class FragmentShader : ShaderAsset
 {
-    public FragmentShader(int id, string name,
-                          ShaderLanguage language = ShaderLanguage.Slang)
+    static FragmentShader() => RegisterKind(
+        "Fragment",
+        (id, name, language, _) => new FragmentShader(id, name, language));
+
+    public string? SharedSource { get; set; }
+
+    public FragmentShader(
+        int id,
+        string name,
+        ShaderLanguage language = ShaderLanguage.Slang)
         : base(id, name, language)
     {
     }
+
+    public override string Kind => "Fragment";
+    public override ShaderEntryPoint EntryPoint => new("fragMain", ShaderStage.Fragment);
 
     public override byte[] Compile()
     {
         if (string.IsNullOrWhiteSpace(SourceCode))
             throw new InvalidOperationException("Shader source is empty.");
 
-        return new SlangShaderProgram(
-            SourceCode,
-            new ShaderEntryPoint("fragMain", ShaderStage.Fragment)).Compile();
+        string compilationSource = NeedsSharedDeclarations() && !string.IsNullOrWhiteSpace(SharedSource)
+            ? string.Join(Environment.NewLine, SharedSource, SourceCode)
+            : SourceCode;
+
+        return new SlangShaderProgram(compilationSource, EntryPoint).Compile();
     }
 
-    public string Export(ExportTarget target) =>
-        $"// {target} fragment shader '{Name}' (з {Language})";
+    private bool NeedsSharedDeclarations() =>
+        !VsOutputStructRegex().IsMatch(SourceCode) &&
+        !PushConstantsStructRegex().IsMatch(SourceCode);
 
-    public string GetFileExtension() => Language switch
-    {
-        ShaderLanguage.Slang => ".slang",
-        _ => throw new ArgumentOutOfRangeException(nameof(Language), Language, null)
-    };
+    [GeneratedRegex(@"\bstruct\s+VSOutput\b")]
+    private static partial Regex VsOutputStructRegex();
+
+    [GeneratedRegex(@"\bstruct\s+PushConstants\b")]
+    private static partial Regex PushConstantsStructRegex();
 }

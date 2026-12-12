@@ -208,17 +208,31 @@ public class Program
         window.CreateCamera(new Vector3(1.0f, 0.0f, 0.0f), new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 1f));
 
         string mainShaderDirectory = Path.Combine(AppContext.BaseDirectory, "main_shaders");
-        string defaultShaderSource = File.ReadAllText(Path.Combine(mainShaderDirectory, "shader.slang"));
-        string vertexShaderSource = File.ReadAllText(Path.Combine(mainShaderDirectory, "vertex.slang"));
-        string fragmentShaderSource = File.ReadAllText(Path.Combine(mainShaderDirectory, "fragment.slang"));
+        string vertexShaderPath = Path.Combine(mainShaderDirectory, "vertex.slang");
+        string fragmentShaderPath = Path.Combine(mainShaderDirectory, "fragment.slang");
+        string vertexShaderSource = File.ReadAllText(vertexShaderPath);
+        string fragmentShaderSource = File.ReadAllText(fragmentShaderPath);
 
-        byte[]? spirv = null;
+        VertexShader startupVertexShader = new(0, "default_vertex", attributeCount: 3)
+        {
+            SourcePath = vertexShaderPath,
+            SourceCode = vertexShaderSource
+        };
+        FragmentShader startupFragmentShader = new(0, "default_fragment")
+        {
+            SourcePath = fragmentShaderPath,
+            SourceCode = fragmentShaderSource
+        };
+
+        byte[][]? startupStageSpirv = null;
         try
         {
-            spirv = new SlangShaderProgram(
-                defaultShaderSource,
-                new ShaderEntryPoint("vertMain", ShaderStage.Vertex),
-                new ShaderEntryPoint("fragMain", ShaderStage.Fragment)).Compile();
+            ShaderAsset[] startupStages = [startupVertexShader, startupFragmentShader];
+            byte[][] compiledStages = new byte[startupStages.Length][];
+            for (int i = 0; i < startupStages.Length; i++)
+                compiledStages[i] = startupStages[i].Compile();
+
+            startupStageSpirv = compiledStages;
         }
         catch (SlangCompilationException exception)
         {
@@ -228,13 +242,18 @@ public class Program
         {
             EditorUI.ReportShaderError($"Startup shader compilation failed: {exception.Message}");
         }
+        catch (InvalidOperationException exception)
+        {
+            EditorUI.ReportShaderError($"Startup shader compilation failed: {exception.Message}");
+        }
 
         bool defaultPipelineReady = false;
-        if (spirv is not null)
+        if (startupStageSpirv is not null)
         {
             VkDynamicState[] dynamicStates = [VkDynamicState.Scissor, VkDynamicState.Viewport];
-            ShaderModule shaderModule = new(spirv, engine);
-            int result = window.CreateGraphicsPipeline(true, dynamicStates, shaderModule, shaderModule);
+            ShaderModule vertShaderModule = new(startupStageSpirv[0], engine);
+            ShaderModule fragShaderModule = new(startupStageSpirv[1], engine);
+            int result = window.CreateGraphicsPipeline(true, dynamicStates, vertShaderModule, fragShaderModule);
             if (result != 0)
                 EditorUI.ReportShaderError($"Startup pipeline creation failed with error code {result}.");
             else
@@ -245,9 +264,18 @@ public class Program
         MixerObject mixerObject = new MixerObject(window, modelPath);
         mixerObject.SetTransform(new Vector3(0.0f), new Vector3(0.0f), new Vector3(1.0f));
 
+        VertexShader editorVertexShader = new(1, "vertex", attributeCount: 3)
+        {
+            SourceCode = vertexShaderSource
+        };
+        FragmentShader editorFragmentShader = new(2, "fragment")
+        {
+            SourceCode = fragmentShaderSource
+        };
+
         EditorUI.Initialize(
-            vertexShaderSource,
-            fragmentShaderSource,
+            editorVertexShader,
+            editorFragmentShader,
             mixerObject,
             Path.GetFileName(modelPath),
             modelPath);

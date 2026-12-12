@@ -11,13 +11,23 @@ public static class EditorUI
     private const int ThemeColorCount = 25;
     private const int ThemeStyleVarCount = 8;
     private const uint TabItemSetSelected = 1u << 1;
+    private const int VertexAssetId = 1;
+    private const int FragmentAssetId = 2;
 
+    private static readonly string defaultShaderDirectory = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        "MixerShade",
+        "Shaders");
     private static readonly byte[] vertexSourceBuffer = new byte[SourceBufferSize];
     private static readonly byte[] fragmentSourceBuffer = new byte[SourceBufferSize];
     private static readonly byte[] vertexPathBuffer = new byte[PathBufferSize];
     private static readonly byte[] fragmentPathBuffer = new byte[PathBufferSize];
     private static readonly byte[] customObjectPathBuffer = new byte[PathBufferSize];
     private static readonly List<SceneObjectEntry> sceneObjects = [];
+
+    private static ShaderAssetRepository shaderRepository = new(defaultShaderDirectory);
+    private static VertexShader vertexAsset = new(VertexAssetId, "vertex", 3);
+    private static FragmentShader fragmentAsset = new(FragmentAssetId, "fragment");
 
     private static string vertexTemplate = string.Empty;
     private static string fragmentTemplate = string.Empty;
@@ -186,24 +196,52 @@ public static class EditorUI
         string initialObjectName,
         string initialObjectPath)
     {
-        vertexTemplate = initialVertexSource;
-        fragmentTemplate = initialFragmentSource;
+        Initialize(
+            new VertexShader(VertexAssetId, "vertex", 3) { SourceCode = initialVertexSource },
+            new FragmentShader(FragmentAssetId, "fragment") { SourceCode = initialFragmentSource },
+            initialObject,
+            initialObjectName,
+            initialObjectPath);
+    }
+
+    public static void Initialize(
+        VertexShader initialVertexShader,
+        FragmentShader initialFragmentShader,
+        MixerObject initialObject,
+        string initialObjectName,
+        string initialObjectPath)
+    {
+        ArgumentNullException.ThrowIfNull(initialVertexShader);
+        ArgumentNullException.ThrowIfNull(initialFragmentShader);
         ArgumentNullException.ThrowIfNull(initialObject);
         ArgumentException.ThrowIfNullOrWhiteSpace(initialObjectName);
         ArgumentException.ThrowIfNullOrWhiteSpace(initialObjectPath);
+
+        vertexTemplate = initialVertexShader.SourceCode;
+        fragmentTemplate = initialFragmentShader.SourceCode;
         sceneObjects.Clear();
         sceneObjects.Add(new SceneObjectEntry(initialObject, initialObjectName, Path.GetFullPath(initialObjectPath)));
         selectedObject = 0;
         pipelineSelected = true;
 
-        string shaderDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-            "MixerShade",
-            "Shaders");
-        SetBufferText(vertexPathBuffer, Path.Combine(shaderDirectory, "vertex.slang"));
-        SetBufferText(fragmentPathBuffer, Path.Combine(shaderDirectory, "fragment.slang"));
+        shaderRepository = new ShaderAssetRepository(defaultShaderDirectory);
+        string initialVertexPath = string.IsNullOrWhiteSpace(initialVertexShader.SourcePath)
+            ? Path.Combine(defaultShaderDirectory, "vertex.slang")
+            : Path.GetFullPath(initialVertexShader.SourcePath);
+        string initialFragmentPath = string.IsNullOrWhiteSpace(initialFragmentShader.SourcePath)
+            ? Path.Combine(defaultShaderDirectory, "fragment.slang")
+            : Path.GetFullPath(initialFragmentShader.SourcePath);
+
+        SetBufferText(vertexPathBuffer, initialVertexPath);
+        SetBufferText(fragmentPathBuffer, initialFragmentPath);
         SetBufferText(vertexSourceBuffer, vertexTemplate);
         SetBufferText(fragmentSourceBuffer, fragmentTemplate);
+
+        initialVertexShader.SourcePath = initialVertexPath;
+        initialFragmentShader.SourcePath = initialFragmentPath;
+        vertexAsset = initialVertexShader;
+        fragmentAsset = initialFragmentShader;
+
         SetBufferText(pipelineNameBuffer, "Custom");
         initialized = true;
     }
@@ -276,6 +314,7 @@ public static class EditorUI
             SetBufferText(fragmentSourceBuffer, project.FragmentSource);
             SetBufferText(vertexPathBuffer, project.VertexPath);
             SetBufferText(fragmentPathBuffer, project.FragmentPath);
+            SyncShaderAssetsFromBuffers();
             SetBufferText(customObjectPathBuffer, project.CustomObjectPath);
             SetBufferText(pipelineNameBuffer, project.PipelineName);
             pipelineSelected = project.PipelineSelected;
@@ -508,6 +547,9 @@ public static class EditorUI
         ImGui.Separator();
         ImGui.TextColored(151f / 255f, 142f / 255f, 194f / 255f, "Custom shaders");
         ImGui.InputText("Vertex path", vertexPathBuffer, (uint)vertexPathBuffer.Length, (MixerImGuiInputTextFlags)0);
+        int attributeCount = vertexAsset.AttributeCount;
+        if (ImGui.SliderInt("Vertex attributes", ref attributeCount, 1, 8))
+            vertexAsset.AttributeCount = attributeCount;
         ImGui.InputText("Fragment path", fragmentPathBuffer, (uint)fragmentPathBuffer.Length, (MixerImGuiInputTextFlags)0);
         ImGui.Separator();
         ImGui.PushStyleColor(MixerImGuiCol.Button, 230, 172, 0, 255);
@@ -667,11 +709,16 @@ public static class EditorUI
         ImGui.PushStyleColor(MixerImGuiCol.Button, 77, 77, 77, 255);
         ImGui.PushStyleColor(MixerImGuiCol.ButtonHovered, 151, 142, 194, 255);
         ImGui.PushStyleColor(MixerImGuiCol.ButtonActive, 230, 172, 0, 255);
+        ShaderAsset activeAsset = activeShaderStage == 0 ? vertexAsset : fragmentAsset;
+        byte[] activePathBuffer = activeShaderStage == 0 ? vertexPathBuffer : fragmentPathBuffer;
         if (ImGui.Button(activeShaderStage == 0 ? "Save Vertex" : "Save Fragment", 120f, 26f))
-            SaveShaderFile(activeShaderStage == 0 ? vertexPathBuffer : fragmentPathBuffer, sourceBuffer);
+            SaveShaderAsset(activeAsset, activePathBuffer, sourceBuffer);
         ImGui.SameLine();
         if (ImGui.Button("Open File", 100f, 26f))
-            OpenShaderFile(activeShaderStage == 0 ? vertexPathBuffer : fragmentPathBuffer, sourceBuffer);
+            OpenShaderAsset(activeAsset, activePathBuffer, sourceBuffer);
+        ImGui.SameLine();
+        if (ImGui.Button("Export SPIR-V", 120f, 26f))
+            ExportShaderAsset(activeAsset, activePathBuffer, sourceBuffer);
         ImGui.PopStyleColor(3);
     }
 
@@ -737,12 +784,23 @@ public static class EditorUI
             throw new InvalidDataException($"{label} exceeds the editor's size limit.");
     }
 
-    private static void OpenShaderFile(byte[] pathBuffer, byte[] sourceBuffer)
+    private static void OpenShaderAsset(ShaderAsset asset, byte[] pathBuffer, byte[] sourceBuffer)
     {
         try
         {
-            string path = GetShaderPath(pathBuffer);
-            SetBufferText(sourceBuffer, File.ReadAllText(path));
+            string path = GetShaderPath(pathBuffer, asset);
+            ShaderAsset? stored = shaderRepository.GetAll().FirstOrDefault(candidate =>
+                string.Equals(candidate.Kind, asset.Kind, StringComparison.Ordinal) &&
+                !string.IsNullOrWhiteSpace(candidate.SourcePath) &&
+                string.Equals(Path.GetFullPath(candidate.SourcePath), path, StringComparison.OrdinalIgnoreCase));
+
+            string source = stored is not null ? stored.SourceCode : File.ReadAllText(path);
+            SetBufferText(sourceBuffer, source);
+            asset.SourcePath = path;
+            asset.Name = stored?.Name ?? GetAssetNameFromPath(path, asset.Kind);
+            asset.SourceCode = source;
+            if (asset is VertexShader targetVertex && stored is VertexShader storedVertex)
+                targetVertex.AttributeCount = storedVertex.AttributeCount;
             statusMessage = $"Opened {path}";
         }
         catch (Exception exception) when (IsFileOperationException(exception))
@@ -751,50 +809,42 @@ public static class EditorUI
         }
     }
 
-    private static void CreateShaderFile(byte[] pathBuffer, byte[] sourceBuffer, bool isVertex)
+    private static bool SaveShaderAsset(ShaderAsset asset, byte[] pathBuffer, byte[] sourceBuffer)
     {
         try
         {
-            string directory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-                "MixerShade",
-                "Shaders");
-            Directory.CreateDirectory(directory);
+            SyncShaderAssetFromBuffers(asset, pathBuffer, sourceBuffer);
+            IRepository<ShaderAsset> repository = shaderRepository;
+            if (repository.GetById(asset.Id) is null)
+                repository.Add(asset);
+            else
+                repository.Update(asset);
 
-            string stageName = isVertex ? "vertex" : "fragment";
-            string path = Path.Combine(directory, stageName + ".slang");
-            for (int suffix = 1; File.Exists(path); suffix++)
-                path = Path.Combine(directory, $"{stageName}-{suffix}.slang");
-
-            string template = isVertex ? vertexTemplate : fragmentTemplate;
-            File.WriteAllText(path, template);
-            SetBufferText(pathBuffer, path);
-            SetBufferText(sourceBuffer, template);
-            statusMessage = $"Created {path}";
-        }
-        catch (Exception exception) when (IsFileOperationException(exception))
-        {
-            statusMessage = $"Create failed: {exception.Message}";
-        }
-    }
-
-    private static bool SaveShaderFile(byte[] pathBuffer, byte[] sourceBuffer)
-    {
-        try
-        {
-            string path = GetShaderPath(pathBuffer);
-            string? directory = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(directory))
-                Directory.CreateDirectory(directory);
-
-            File.WriteAllText(path, GetBufferText(sourceBuffer));
-            statusMessage = $"Saved {path}";
+            statusMessage = $"Saved {asset.Kind} shader '{asset.Name}' to {asset.SourcePath}";
             return true;
         }
-        catch (Exception exception) when (IsFileOperationException(exception))
+        catch (Exception exception) when (IsFileOperationException(exception) || exception is InvalidOperationException)
         {
             statusMessage = $"Save failed: {exception.Message}";
             return false;
+        }
+    }
+
+    private static void ExportShaderAsset(ShaderAsset asset, byte[] pathBuffer, byte[] sourceBuffer)
+    {
+        try
+        {
+            SyncShaderAssetsFromBuffers();
+            IExportable exportable = asset;
+            string outputPath = Path.ChangeExtension(
+                asset.SourcePath!,
+                exportable.GetFileExtension(ExportTarget.SPIRV));
+            string writtenPath = exportable.Export(ExportTarget.SPIRV, outputPath);
+            statusMessage = $"Exported {asset.Kind} SPIR-V to {writtenPath}";
+        }
+        catch (Exception exception) when (exception is SlangCompilationException || exception is InvalidOperationException || IsFileOperationException(exception))
+        {
+            ReportShaderError($"SPIR-V export failed: {exception.Message}");
         }
     }
 
@@ -802,8 +852,8 @@ public static class EditorUI
     {
         try
         {
-            if (!SaveShaderFile(vertexPathBuffer, vertexSourceBuffer) ||
-                !SaveShaderFile(fragmentPathBuffer, fragmentSourceBuffer))
+            if (!SaveShaderAsset(vertexAsset, vertexPathBuffer, vertexSourceBuffer) ||
+                !SaveShaderAsset(fragmentAsset, fragmentPathBuffer, fragmentSourceBuffer))
                 return;
 
             ApplyCustomPipeline(engine, window);
@@ -834,24 +884,26 @@ public static class EditorUI
     {
         try
         {
-            string source = string.Join(
-                Environment.NewLine,
-                GetBufferText(vertexSourceBuffer),
-                GetBufferText(fragmentSourceBuffer));
-            byte[] shaderCode = new SlangShaderProgram(
-                source,
-                new ShaderEntryPoint("vertMain", ShaderStage.Vertex),
-                new ShaderEntryPoint("fragMain", ShaderStage.Fragment)).Compile();
+            SyncShaderAssetsFromBuffers();
 
-            ShaderModule shaderModule = new(shaderCode, engine);
+            ShaderAsset[] stageAssets = [vertexAsset, fragmentAsset];
+            byte[][] compiledStages = new byte[stageAssets.Length][];
+            for (int i = 0; i < stageAssets.Length; i++)
+            {
+                ShaderAsset asset = stageAssets[i];
+                compiledStages[i] = asset.Compile();
+            }
+
+            ShaderModule vertShaderModule = new(compiledStages[0], engine);
+            ShaderModule fragShaderModule = new(compiledStages[1], engine);
             VkDynamicState[] dynamicStates = [VkDynamicState.Scissor, VkDynamicState.Viewport];
             int result = window.CreateOrReplaceGraphicsPipeline(
                 true,
                 dynamicStates,
                 customPipelineIndex,
                 out uint createdPipelineIndex,
-                shaderModule,
-                shaderModule);
+                vertShaderModule,
+                fragShaderModule);
             if (result != 0)
             {
                 statusMessage = $"Pipeline creation failed with error code {result}.";
@@ -880,13 +932,40 @@ public static class EditorUI
         }
     }
 
-    private static string GetShaderPath(byte[] pathBuffer)
+    private static void SyncShaderAssetsFromBuffers()
+    {
+        SyncShaderAssetFromBuffers(vertexAsset, vertexPathBuffer, vertexSourceBuffer);
+        SyncShaderAssetFromBuffers(fragmentAsset, fragmentPathBuffer, fragmentSourceBuffer);
+        fragmentAsset.SharedSource = vertexAsset.SourceCode;
+    }
+
+    private static void SyncShaderAssetFromBuffers(ShaderAsset asset, byte[] pathBuffer, byte[] sourceBuffer)
+    {
+        string rawPath = GetBufferText(pathBuffer).Trim();
+        if (!string.IsNullOrWhiteSpace(rawPath))
+        {
+            string fullPath = GetShaderPath(pathBuffer, asset);
+            asset.SourcePath = fullPath;
+            asset.Name = GetAssetNameFromPath(fullPath, asset.Kind);
+        }
+
+        asset.SourceCode = GetBufferText(sourceBuffer);
+    }
+
+    private static string GetAssetNameFromPath(string path, string fallback)
+    {
+        string fileName = Path.GetFileNameWithoutExtension(path);
+        return string.IsNullOrWhiteSpace(fileName) ? fallback : fileName;
+    }
+
+    private static string GetShaderPath(byte[] pathBuffer, ShaderAsset asset)
     {
         string path = GetBufferText(pathBuffer).Trim();
+        string expectedExtension = asset.GetSourceExtension();
         if (string.IsNullOrWhiteSpace(path))
             throw new ArgumentException("Enter a shader file path.");
-        if (!string.Equals(Path.GetExtension(path), ".slang", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Shader files must use the .slang extension.");
+        if (!string.Equals(Path.GetExtension(path), expectedExtension, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"Shader files must use the {expectedExtension} extension.");
 
         return Path.GetFullPath(path);
     }

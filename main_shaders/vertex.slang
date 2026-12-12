@@ -10,6 +10,7 @@ struct UniformBuffer {
     float4x4 proj;
 };
 
+[[vk::binding(0, 0)]]
 ConstantBuffer<UniformBuffer> ubo;
 
 struct PushConstants {
