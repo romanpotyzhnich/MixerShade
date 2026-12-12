@@ -114,7 +114,7 @@ static public class MainMenuBarUI
         }
         catch (Exception exception) when (IsProjectOperationException(exception))
         {
-            EditorUI.ReportStatus($"Project save failed: {exception.Message}");
+            EditorUI.ReportStatus($"Project save failed: {exception.Message}", LogLevel.Error);
         }
     }
 
@@ -139,7 +139,7 @@ static public class MainMenuBarUI
                 }
                 catch (Exception exception) when (IsProjectOperationException(exception))
                 {
-                    EditorUI.ReportStatus($"Project save failed: {exception.Message}");
+                    EditorUI.ReportStatus($"Project save failed: {exception.Message}", LogLevel.Error);
                 }
             }
 
@@ -156,7 +156,7 @@ static public class MainMenuBarUI
     {
         ProjectStore.Save(path, window);
         currentProjectPath = path;
-        EditorUI.ReportStatus($"Project saved: {path}");
+        EditorUI.ReportStatus($"Project saved: {path}", LogLevel.Info);
     }
 
     static private void LoadProject(Engine engine, Window window)
@@ -170,7 +170,7 @@ static public class MainMenuBarUI
         }
         catch (Exception exception) when (IsProjectOperationException(exception))
         {
-            EditorUI.ReportStatus($"Project load failed: {exception.Message}");
+            EditorUI.ReportStatus($"Project load failed: {exception.Message}", LogLevel.Error);
         }
     }
 

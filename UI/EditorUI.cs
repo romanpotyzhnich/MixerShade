@@ -31,18 +31,14 @@ public static class EditorUI
 
     private static string vertexTemplate = string.Empty;
     private static string fragmentTemplate = string.Empty;
-    private static string currentStatusMessage = "Scene uses the built-in pipeline; Preview uses the custom pipeline.";
-    private static string statusMessage
+    private static string statusMessage = "Scene uses the built-in pipeline; Preview uses the custom pipeline.";
+    private static void SetStatus(string message, LogLevel level = LogLevel.Info)
     {
-        get => currentStatusMessage;
-        set
-        {
-            if (currentStatusMessage == value)
-                return;
+        if (statusMessage == message)
+            return;
 
-            currentStatusMessage = value;
-            AppLogger.LogStatus(value);
-        }
+        statusMessage = message;
+        AppLogger.LogStatus(message, level);
     }
     private static bool initialized;
     private static int selectedObject;
@@ -181,12 +177,12 @@ public static class EditorUI
 
     public static void ReportShaderError(string message)
     {
-        statusMessage = message;
+        SetStatus(message, LogLevel.Error);
     }
 
-    public static void ReportStatus(string message)
+    public static void ReportStatus(string message, LogLevel level = LogLevel.Info)
     {
-        statusMessage = message;
+        SetStatus(message, level);
     }
 
     public static void Initialize(
@@ -332,11 +328,11 @@ public static class EditorUI
 
             if (!project.CustomPipelineReady)
             {
-                statusMessage = "Project loaded.";
+                SetStatus("Project loaded.", LogLevel.Info);
             }
             else if (ApplyCustomPipeline(engine, window))
             {
-                statusMessage = "Project loaded; custom pipeline restored.";
+                SetStatus("Project loaded; custom pipeline restored.", LogLevel.Info);
             }
 
             committed = true;
@@ -366,9 +362,9 @@ public static class EditorUI
         {
             int result = window.SetActiveGraphicsPipeline(0);
             if (result != 0)
-                statusMessage = $"Custom pipeline is ready, but the built-in scene pipeline could not be selected (error {result}).";
+                SetStatus($"Custom pipeline is ready, but the built-in scene pipeline could not be selected (error {result}).", LogLevel.Warning);
             else
-                statusMessage = "Scene uses the built-in pipeline; Preview uses the custom pipeline.";
+                SetStatus("Scene uses the built-in pipeline; Preview uses the custom pipeline.", LogLevel.Info);
         }
     }
 
@@ -381,7 +377,7 @@ public static class EditorUI
         int sizeResult = window.GetSize(out int windowWidth, out int windowHeight);
         if (sizeResult != 0)
         {
-            statusMessage = $"Could not read window size (error {sizeResult}).";
+            SetStatus($"Could not read window size (error {sizeResult}).", LogLevel.Error);
             return;
         }
         if (windowWidth <= 0 || windowHeight <= 0)
@@ -501,7 +497,7 @@ public static class EditorUI
                 if (result == 0)
                     SetSceneViewport(window);
                 else
-                    statusMessage = $"Could not select the built-in scene pipeline (error {result}).";
+                    SetStatus($"Could not select the built-in scene pipeline (error {result}).", LogLevel.Error);
                 ImGui.EndTabItem();
             }
 
@@ -523,7 +519,7 @@ public static class EditorUI
                     if (result == 0)
                         SetSceneViewport(window);
                     else
-                        statusMessage = $"Could not select the custom preview pipeline (error {result}).";
+                        SetStatus($"Could not select the custom preview pipeline (error {result}).", LogLevel.Error);
                 }
                 ImGui.EndTabItem();
             }
@@ -582,7 +578,7 @@ public static class EditorUI
         Vector3 newScale = new(scale[0], scale[1], scale[2]);
         int result = entry.Model.SetTransform(newPosition, newRotation, newScale);
         if (result != 0)
-            statusMessage = $"Could not update object transform (error {result}).";
+            SetStatus($"Could not update object transform (error {result}).", LogLevel.Error);
     }
 
     private static void AddPrimitiveObject(Window window, string primitiveName)
@@ -595,7 +591,7 @@ public static class EditorUI
     {
         if (string.IsNullOrWhiteSpace(path))
         {
-            statusMessage = "Enter the path to an OBJ file first.";
+            SetStatus("Enter the path to an OBJ file first.", LogLevel.Warning);
             return;
         }
 
@@ -632,11 +628,11 @@ public static class EditorUI
             {
                 pipelineSelected = false;
             }
-            statusMessage = $"Removed {objectName} from the scene.";
+            SetStatus($"Removed {objectName} from the scene.", LogLevel.Info);
         }
         catch (InvalidOperationException exception)
         {
-            statusMessage = $"Could not remove {objectName}: {exception.Message}";
+            SetStatus($"Could not remove {objectName}: {exception.Message}", LogLevel.Error);
         }
     }
 
@@ -647,7 +643,7 @@ public static class EditorUI
             string fullPath = Path.GetFullPath(path);
             if (!File.Exists(fullPath))
             {
-                statusMessage = $"Object file not found: {fullPath}";
+                SetStatus($"Object file not found: {fullPath}", LogLevel.Error);
                 return;
             }
 
@@ -658,11 +654,11 @@ public static class EditorUI
             sceneObjects.Add(new SceneObjectEntry(model, objectName, fullPath));
             selectedObject = sceneObjects.Count - 1;
             pipelineSelected = false;
-            statusMessage = $"Added {objectName} to the scene.";
+            SetStatus($"Added {objectName} to the scene.", LogLevel.Info);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidOperationException or System.Security.SecurityException)
         {
-            statusMessage = $"Could not add object: {exception.Message}";
+            SetStatus($"Could not add object: {exception.Message}", LogLevel.Error);
         }
     }
 
@@ -678,7 +674,7 @@ public static class EditorUI
             widthToRender,
             heightToRender);
         if (result != 0)
-            statusMessage = $"Could not set scene viewport (error {result}).";
+            SetStatus($"Could not set scene viewport (error {result}).", LogLevel.Error);
         else
         {
             sceneViewportPosition = viewportPosition;
@@ -801,11 +797,11 @@ public static class EditorUI
             asset.SourceCode = source;
             if (asset is VertexShader targetVertex && stored is VertexShader storedVertex)
                 targetVertex.AttributeCount = storedVertex.AttributeCount;
-            statusMessage = $"Opened {path}";
+            SetStatus($"Opened {path}", LogLevel.Info);
         }
         catch (Exception exception) when (IsFileOperationException(exception))
         {
-            statusMessage = $"Open failed: {exception.Message}";
+            SetStatus($"Open failed: {exception.Message}", LogLevel.Error);
         }
     }
 
@@ -820,12 +816,12 @@ public static class EditorUI
             else
                 repository.Update(asset);
 
-            statusMessage = $"Saved {asset.Kind} shader '{asset.Name}' to {asset.SourcePath}";
+            SetStatus($"Saved {asset.Kind} shader '{asset.Name}' to {asset.SourcePath}", LogLevel.Info);
             return true;
         }
         catch (Exception exception) when (IsFileOperationException(exception) || exception is InvalidOperationException)
         {
-            statusMessage = $"Save failed: {exception.Message}";
+            SetStatus($"Save failed: {exception.Message}", LogLevel.Error);
             return false;
         }
     }
@@ -840,7 +836,7 @@ public static class EditorUI
                 asset.SourcePath!,
                 exportable.GetFileExtension(ExportTarget.SPIRV));
             string writtenPath = exportable.Export(ExportTarget.SPIRV, outputPath);
-            statusMessage = $"Exported {asset.Kind} SPIR-V to {writtenPath}";
+            SetStatus($"Exported {asset.Kind} SPIR-V to {writtenPath}", LogLevel.Info);
         }
         catch (Exception exception) when (exception is SlangCompilationException || exception is InvalidOperationException || IsFileOperationException(exception))
         {
@@ -872,11 +868,11 @@ public static class EditorUI
         }
         catch (IOException exception)
         {
-            statusMessage = $"Shader file operation failed: {exception.Message}";
+            SetStatus($"Shader file operation failed: {exception.Message}", LogLevel.Error);
         }
         catch (UnauthorizedAccessException exception)
         {
-            statusMessage = $"Shader file operation failed: {exception.Message}";
+            SetStatus($"Shader file operation failed: {exception.Message}", LogLevel.Error);
         }
     }
 
@@ -906,13 +902,13 @@ public static class EditorUI
                 fragShaderModule);
             if (result != 0)
             {
-                statusMessage = $"Pipeline creation failed with error code {result}.";
+                SetStatus($"Pipeline creation failed with error code {result}.", LogLevel.Error);
                 return false;
             }
 
             customPipelineIndex = createdPipelineIndex;
             customPipelineReady = true;
-            statusMessage = "Custom pipeline is ready in the Preview tab.";
+            SetStatus("Custom pipeline is ready in the Preview tab.", LogLevel.Info);
             return true;
         }
         catch (SlangCompilationException exception)

@@ -2,6 +2,13 @@ using System.Text;
 using System.Security;
 using MixerGLDotNet.lib.mixer;
 
+public enum LogLevel
+{
+    Info,
+    Warning,
+    Error
+}
+
 public static class AppLogger
 {
     private const int MaximumRecentEntries = 500;
@@ -23,26 +30,20 @@ public static class AppLogger
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SecurityException)
         {
             logFilePath = null;
-            Write("ERROR", $"Could not initialize file logging: {exception.Message}");
+            Write(LogLevel.Error, $"Could not initialize file logging: {exception.Message}");
         }
     }
 
-    public static void Info(string message) => Write("INFO", message);
+    public static void Log(LogLevel level, string message) => Write(level, message);
 
-    public static void Warning(string message) => Write("WARNING", message);
+    public static void Info(string message) => Write(LogLevel.Info, message);
 
-    public static void Error(string message) => Write("ERROR", message);
+    public static void Warning(string message) => Write(LogLevel.Warning, message);
 
-    public static void LogStatus(string message)
-    {
-        bool isError =
-            message.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
-            message.Contains("could not", StringComparison.OrdinalIgnoreCase) ||
-            message.Contains("not found", StringComparison.OrdinalIgnoreCase) ||
-            message.Contains("error", StringComparison.OrdinalIgnoreCase) ||
-            message.Contains("must use", StringComparison.OrdinalIgnoreCase);
-        Write(isError ? "ERROR" : "INFO", message);
-    }
+    public static void Error(string message) => Write(LogLevel.Error, message);
+
+    public static void LogStatus(string message, LogLevel level = LogLevel.Info) =>
+        Write(level, message);
 
     public static void RenderPanel()
     {
@@ -65,9 +66,17 @@ public static class AppLogger
             return [.. RecentEntries];
     }
 
-    private static void Write(string level, string message)
+    private static void Write(LogLevel level, string message)
     {
-        string entry = $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff zzz} [{level}] {message}";
+        string levelLabel = level switch
+        {
+            LogLevel.Info => "INFO",
+            LogLevel.Warning => "WARNING",
+            LogLevel.Error => "ERROR",
+            _ => throw new ArgumentOutOfRangeException(nameof(level), level, null)
+        };
+
+        string entry = $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff zzz} [{levelLabel}] {message}";
         lock (Sync)
         {
             RecentEntries.Enqueue(entry);
@@ -92,7 +101,7 @@ public static class AppLogger
             }
         }
 
-        if (level == "ERROR")
+        if (level == LogLevel.Error)
             Console.Error.WriteLine(entry);
     }
 }
